@@ -1,0 +1,12 @@
+.venv/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+storage/
+run/
+src/eval-storage/
+**/*-checkpoints.json
+**/server-key.pem
+**/server-cert.pem
+**/audit.log
+src/.venv/

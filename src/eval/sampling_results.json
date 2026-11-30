@@ -1,0 +1,37 @@
+[
+  {
+    "missing_blocks": 0,
+    "exact_detection": 0.0,
+    "detected_trials": 0,
+    "trials": 100000,
+    "simulated_detection": 0.0
+  },
+  {
+    "missing_blocks": 1,
+    "exact_detection": 0.03125,
+    "detected_trials": 3154,
+    "trials": 100000,
+    "simulated_detection": 0.03154
+  },
+  {
+    "missing_blocks": 41,
+    "exact_detection": 0.7296933242986994,
+    "detected_trials": 72872,
+    "trials": 100000,
+    "simulated_detection": 0.72872
+  },
+  {
+    "missing_blocks": 205,
+    "exact_detection": 0.9987429033371806,
+    "detected_trials": 99877,
+    "trials": 100000,
+    "simulated_detection": 0.99877
+  },
+  {
+    "missing_blocks": 410,
+    "exact_detection": 0.9999989060534974,
+    "detected_trials": 100000,
+    "trials": 100000,
+    "simulated_detection": 1.0
+  }
+]

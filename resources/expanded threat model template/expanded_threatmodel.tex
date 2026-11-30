@@ -1,0 +1,88 @@
+\documentclass[10pt]{article}
+
+\usepackage[left=0.8in,right=0.8in,top=0.15in,bottom=0.8in]{geometry}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+\urlstyle{rm}
+\usepackage{url}
+
+\usepackage[compact]{titlesec}
+
+
+\title{CNT 5410: Computer and Network Security\\
+	\Large \textcolor{purple}{[Option 1]} Expanded Threat Model: Secure Object Store} 
+	
+%% Group 7 authors (from preliminary threat model)
+\author{
+        Steven Cartwright \\
+        stevencartwright@ufl.edu\\
+        \and
+        Zhengqi Li \\
+        lizhengqi@ufl.edu\\
+        \and
+        Yufan Liu \\
+        yufan.liu@ufl.edu\\
+}
+
+% set the date to today
+\date{\today}
+
+
+\begin{document} % start document tag
+
+\maketitle
+
+
+%%% Remember: writing counts! (try to be clear and concise.)
+%%% the whole proposal should be 1-2 pages (in 10pt font)
+
+%% You do NOT need to change anything in this section
+%% The description of the project is intentionally left open-ended and underspecified.
+%%
+\section{Goal}
+
+We are building a secure object store application in Python3. What secure means here is intentionally left undefined (fill in the next section).
+
+An object is a byte array and some associated metadata bundled into a single package. The application will consist of server and client code. The server stores objects for multiple clients securely. Clients can connect to the server, list, download, and upload objects.
+
+Review the project sessions and provided code skeleton for more context.
+
+
+\section{Expanded Threat Model}
+
+\paragraph{Baseline (preliminary model).}
+Our preliminary model~\cite{anderson2008security,microsoftstride} protects a multi-client object store against network attackers and malicious clients under a \emph{trusted-server} assumption. Security goals were confidentiality and integrity against unauthorized clients and network observers; mutual authentication; owner-controlled authorization (including sharing); replay resistance; auditability; and best-effort availability via quotas and rate limits. Explicitly out of scope were a compromised or malicious server operator, honest-client endpoint compromise, access-pattern hiding, malware scanning, and botnet-scale DDoS. Our subsequent design moved cryptography to the client (password-derived keys, per-object AES-GCM, signed share tokens) so a curious server no longer sees plaintext; that closes confidentiality against an honest-but-curious store, but still does not stop a dishonest store from deleting, truncating, or corrupting ciphertext until a full download fails.
+
+\paragraph{Expansion: malicious storage server.}
+We expand the adversary model to include a \emph{malicious server} $S^*$ that controls storage and may deviate from the protocol after accepting uploads. $S^*$ may (i)~discard or under-provision objects to save cost, (ii)~silently corrupt or swap ciphertext or metadata, (iii)~withhold objects (ransom / selective availability), or (iv)~answer reads correctly only for recently accessed objects while dropping cold data. $S^*$ remains computationally bounded and cannot forge client signatures or break AES-GCM / Ed25519 when keys are secret; we still assume honest clients' endpoints and credentials are uncompromised. Network attackers and malicious peer clients retain their preliminary capabilities.
+
+\paragraph{New security goal.}
+Against $S^*$, we require \emph{detectable retrievability}: a client that retains a short verification state for an object can run a compact challenge--response audit and, except with negligible probability, detect material deletion or corruption \emph{without} downloading the full object~\cite{juels2007pors,shacham2008compact}. Passing audits does not prove future honesty, nor does it restore deleted data by itself; it gives an early, cryptographic availability/integrity signal that the preliminary trusted-server model lacked. We do \emph{not} claim ORAM-style access-pattern privacy, multi-provider failover, or recovery after confirmed loss---those remain out of scope so the expansion stays implementable.
+
+\paragraph{Trust summary.}
+Clients trust their own machines and cryptography; they no longer trust $S^*$ for durability or byte-level integrity of stored ciphertext. The server is still trusted only as an untrusted disk that must answer challenges. Other clients remain mutually untrusted except where an owner issues a signed share token.
+
+
+\section{Planned Implementation Changes}
+
+We will keep the existing client-side AEAD, authenticator, ACL/share-token, and quota machinery, and add a lightweight proof-of-retrievability path inspired by block challenges with Merkle proofs~\cite{juels2007pors,shacham2008compact}:
+
+\begin{enumerate}
+\item \textbf{Chunked write metadata.} On \texttt{write}/\texttt{new}, the client partitions ciphertext into fixed-size blocks, builds a Merkle tree over block hashes, and stores the Merkle root (plus block count and object id) in the owner's encrypted index---not only on the server.
+\item \textbf{New \texttt{audit} command.} The client samples random block indices and sends them to the server. The server returns the requested ciphertext blocks and sibling hashes forming Merkle proofs. The client recomputes the root and accepts only if it matches the locally retained root.
+\item \textbf{Server support.} Extend \texttt{server.py} to locate object data by block offset, return proof material, and log audit outcomes without learning plaintext. Failed or refused audits surface as availability/integrity errors to the client.
+\item \textbf{Client UX.} Add an \texttt{audit <object\_id>} (and optional periodic audit-on-list) path in \texttt{client.py}/\texttt{crypto.py} so owners can verify owned or shared objects before relying on a full \texttt{read}.
+\end{enumerate}
+
+This targets the concrete gap between our preliminary ``trusted server'' model and a cheating store, while remaining a focused delta on the provided skeleton rather than a full redesign.
+
+
+% references here
+{\small
+\bibliography{refs}
+\bibliographystyle{abbrv}
+}
+
+\end{document} % end tag of the document

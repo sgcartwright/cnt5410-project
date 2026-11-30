@@ -1,0 +1,147 @@
+\documentclass[10pt]{article}
+
+\usepackage[left=0.8in,right=0.8in,top=0.8in,bottom=0.8in]{geometry}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+\urlstyle{rm}
+\usepackage{url}
+
+\usepackage[compact]{titlesec}
+\usepackage{amsmath}
+\usepackage{booktabs}
+
+\title{CNT 5410: Computer and Network Security\\
+  \Large Final Report: {\textcolor{purple}{[Option 1] Secure Object Store}}\\
+  \normalsize Group 7}
+
+% Confirm the point of contact with the team before submission.
+\author{Steven Cartwright\\stevencartwright@ufl.edu
+  \and Zhengqi Li\\lizhengqi@ufl.edu
+  \and Yufan Liu\\yufan.liu@ufl.edu}
+\date{\today}
+
+% Canvas final deliverables: 3+ page report PDF, code and relevant supplementary
+% materials, slides (PPT/PPTX or PDF), and a 5--8 minute video. Each member speaks
+% in the video and posts an individual comment describing their contribution.
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+
+The Secure Object Store is a Python 3 client--server project for storing and sharing objects. An object consists of a byte array and associated metadata. Registered clients can upload, list, and download objects. The owner of an object controls who can read or replace it. We began with a trusted-server model in which the server authorizes each request and enforces the current access-control policy~\cite{group7prelim}.
+
+A storage service can acknowledge an upload and later discard, alter, or withhold the object. With client-side authenticated encryption, a client can detect tampering when it obtains and decrypts an object, but checking a large object this way requires downloading it. In the expanded threat model, we proposed sampling encrypted blocks and checking them against a commitment held by the client~\cite{group7expanded}. This gives the client a way to check a specific version using a bounded amount of data. We evaluate the probability that a sample detects missing blocks and estimate the response size relative to a full download.
+
+\section{Background \& Related Work}
+
+We use STRIDE to identify threats across the client--server trust boundary and state the trust assumptions separately from the security goals~\cite{anderson2008,microsoftstride}. The preliminary model uses a server-authenticated TLS channel and application-level client authentication. Application requests can be repeated even when the transport is secure, so writes and sharing changes also need request freshness checks. The baseline design excludes TLS 1.3 early data for application requests because it is replayable~\cite{rfc8446}.
+
+In the expanded model, a Merkle root commits to the ordered blocks of one encrypted object version. The client verifies an individual block by hashing it with its position and metadata, then using the sibling hashes on its path to the trusted root. The root must come from a trusted checkpoint. A root supplied by the same server during the audit would let the server authenticate its own replacement data.
+
+Proofs of retrievability motivate checking outsourced data with a compact exchange~\cite{juels2007,shacham2008}. Those systems use an extraction guarantee to establish retrievability under their stated assumptions. Our audit has a narrower goal. It checks whether the sampled blocks match a pinned version. Recovery from missing blocks would require additional redundancy or another copy.
+
+\section{Threat Model}
+
+\subsection{Trusted-server baseline}
+
+The baseline assumes that the server, its host, and its administrator enforce the object-store policy. Honest clients trust their endpoints and obtain the server trust anchor and their initial credentials through a trusted setup channel. They treat the network and other clients as untrusted. A network adversary may observe, modify, delay, drop, or replay traffic. An unauthenticated outsider can attempt to impersonate a client or consume resources. A malicious registered client may present another user's object ID, submit malformed input, or request a permission it does not have.
+
+Assets include object contents and metadata, credentials and keys, ownership and access-control state, audit records, and service resources. The baseline seeks confidentiality and integrity in transit, authentication, owner-only writes and sharing changes, read-only recipient access, replay resistance, auditability, and best-effort availability. Ownership comes from the authenticated identity. A list or download uses the current read policy, and a reader cannot write or delegate access. Revocation applies to authorization decisions made after the change. A recipient may retain data already received.
+
+\subsection{Malicious storage server}
+
+Our expanded model permits a compromised host or dishonest storage operator. The server controls ciphertext, metadata, indexes, and server logs. It may discard blocks, return altered or stale data, selectively refuse service, or show different versions to different clients. Its access-control checks and logs remain useful during honest operation. Against a malicious server, evidence must come from the data and the client's own trusted state.
+
+Clients trust their code, endpoints, random number generator, independently authenticated public keys, and durable checkpoints. The design uses a per-object AES-GCM key, unique nonces under each key, unforgeable signatures, and collision-resistant SHA-256. Encryption keys stay with authorized clients. We allow leakage of access patterns and approximate object sizes. Endpoint compromise, supply-chain compromise, side channels, large-scale denial of service, and cross-client consistency without coordination are outside the model. A recipient may retain previously authorized plaintext or keys, and a client cannot force a malicious server to answer a request.
+
+The additional security goal is detection of missing or changed data for a particular version. A client with a retained checkpoint can detect rollback relative to that checkpoint. A recipient who has pinned a shared snapshot needs an authenticated update to learn that the owner has published a newer one. A client without a trusted checkpoint needs a trusted recovery path before it can make a freshness claim.
+
+\section{Methods}
+
+The design below follows the expanded threat model. The evaluation in Section~\ref{sec:results} covers the sampling algorithm and the size of its responses under stated assumptions.
+
+\paragraph{Object versions and checkpoints.}
+The client serializes an encrypted object and the immutable fields required to verify it, including the nonce, tag, and wrapped keys. It splits this representation into blocks of up to 4 KiB. The proposed SHA-256 tree separates leaf and internal-node encodings. A leaf binds the object ID, version, block position, actual length, and bytes. An unpaired node is promoted to the next level. The descriptor records the root, version, block size, block count, and total byte length so the verifier can derive the expected lengths and tree shape. A short final block retains its actual length. An encrypted empty object still has a nonempty authenticated representation.
+
+The owner advances the durable local checkpoint after a successful write. During uncertain upload completion, the client keeps the prior checkpoint and reports a pending write. A sharing recipient verifies an owner-signed descriptor using the owner's authenticated public key and pins the shared version locally. The owner uses a fresh object key for the next version after revocation. An old version may remain accessible to recipients who already obtained its key.
+
+\paragraph{Audit and full read.}
+For an object with $n$ blocks, the client samples $c=\min(128,n)$ distinct indices uniformly. A request identifies the pinned object and version, the sampled indices, and a fresh request identifier. The server returns the requested ciphertext blocks and their authentication paths. The client checks the request identifier, version, index coverage, expected lengths, and authentication paths against the local root. The resulting states distinguish successful verification, invalid proof or response, and unavailable service. A timeout establishes that the request did not complete within the deadline. It gives no evidence about whether blocks were deliberately deleted.
+
+A full read verifies the complete object against the pinned descriptor and checks the authenticated-encryption tag. Tree construction takes linear work in $n$. With distinct proofs, the audit returns up to $cB+32c\lceil\log_2 n\rceil$ bytes of blocks and sibling hashes for block size $B$. This bound assumes the largest allowed blocks and maximum path depth. Paths shortened by node promotion can use fewer bytes.
+
+\paragraph{Evaluation procedure.}
+We calculate the detection probability for a fixed set of missing blocks. We then simulate $100{,}000$ audits per scenario with $n=4096$ and $c=128$. Each trial starts with all $n$ indices eligible. A draw uniformly selects a remaining index and stops on the first missing block. Following a draw of an intact block, the remaining population shrinks by one and the missing count stays fixed. We use the xorshift32 generator with shift parameters $(13,17,5)$ and initial seed $5410$, a single stream across rows in ascending missing-block count, and rejection sampling before reducing each draw to the current population size. The simulation exercises the sampling model without running the client, server, or Merkle verifier.
+
+% Add the team implementation revision and run records when available. Record the
+% environment, command lines, test counts, and any departures from this design.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Detection probability and sampling simulation}
+
+If $d$ of $n$ blocks are unavailable before the challenge, the probability of drawing all $c$ blocks from the intact set is
+\[
+  P_{\mathrm{miss}}=\frac{\binom{n-d}{c}}{\binom{n}{c}}\leq(1-d/n)^c.
+\]
+The miss probability is zero when fewer than $c$ blocks remain intact. For at least 10\% block loss and $c=128$, the upper bound is $0.9^{128}\approx1.39\times10^{-6}$. When one block is missing, the one-audit detection probability is exactly $c/n$. When $n\leq128$, the audit requests every block. With $k$ independent challenges and a static loss set, the probability that all audits miss the loss is $P_{\mathrm{miss}}^k$.
+
+\begin{table}[h!]
+\centering
+\caption{Detection in 100,000 simulated audits per row with 4,096 total blocks and 128 sampled blocks.}
+\label{tab:detection}
+\begin{tabular}{rrrr}
+\toprule
+Missing blocks & Exact detection & Detected trials & Simulated detection \\
+\midrule
+0   & 0.0000\%  & 0       & 0.0000\% \\
+1   & 3.1250\%  & 3,154   & 3.1540\% \\
+41  & 72.9693\% & 72,872  & 72.8720\% \\
+205 & 99.8743\% & 99,877  & 99.8770\% \\
+410 & 99.99989\% & 100,000 & 100.0000\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:detection} shows why the same sample size serves different loss patterns differently. With one missing block, a single audit detects loss roughly three times per hundred trials. With 205 missing blocks, 123 trials missed the loss, close to the analytical expectation of about 126 misses. The last scenario produced zero misses in 100,000 trials. The exact model still assigns a small probability of a miss, with only about 0.11 misses expected in that many trials.
+
+\subsection{Estimated transfer overhead}
+
+Table~\ref{tab:transfer} compares the worst-case block-and-proof payload with the encrypted object size. Each row assumes 4 KiB blocks and a separate Merkle path per sampled block. The estimate excludes request bytes, framing, transport overhead, and implementation-specific encoding.
+
+\begin{table}[h!]
+\centering
+\caption{Estimated response payload for the planned audit protocol.}
+\label{tab:transfer}
+\begin{tabular}{rrrrr}
+\toprule
+Object size & Blocks & Sample size & Audit bytes & Share of object \\
+\midrule
+256 KiB & 64 & 64 & 274,432 & 104.69\% \\
+4 MiB & 1,024 & 128 & 565,248 & 13.48\% \\
+16 MiB & 4,096 & 128 & 573,440 & 3.42\% \\
+100 MiB & 25,600 & 128 & 585,728 & 0.56\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The 256 KiB object is small enough for the audit to request every block, so its proof material adds transfer overhead relative to a full read. At 100 MiB, the estimate is about 0.56 MiB. Once the sample size reaches 128, the proof portion grows with tree depth and the block portion remains bounded.
+
+\subsection{End-to-end verification}
+
+The available results establish the sampling behavior and the estimated response size. The client/server tests and measured latency are pending. The end-to-end evaluation should check intact, empty, and short objects, non-power-of-two trees, version changes, and checkpoint persistence across restarts. It should exercise the rejection of missing, truncated, or substituted blocks, invalid paths, old versions, and unauthorized sharing changes. Transfer size and latency should be measured for audit and full download on the same objects and environment. Timeouts should be recorded separately from invalid proofs.
+
+\section{Conclusions}
+
+A client-held checkpoint gives an audit a version it can verify independently of the storage server. With 128 samples, the probability of detecting widespread loss is high and the response for a large object can be much smaller than a full download. The single-block case remains a limitation. A small object receives little benefit from separate per-block proofs when every block is requested. The appropriate audit policy therefore depends on object size and the loss patterns the client wants to detect.
+
+The results support evaluating authenticated sampling as a lightweight check for large encrypted objects. Implementation testing is needed to establish whether the client enforces the version and proof checks, and to measure the practical cost of each audit. Data recovery and cross-client freshness remain separate design goals that would require redundancy and a way for clients to compare authenticated state.
+
+\bibliography{refs}
+\bibliographystyle{plain}
+
+\end{document}

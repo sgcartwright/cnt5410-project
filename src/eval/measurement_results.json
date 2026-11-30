@@ -1,0 +1,87 @@
+{
+  "python": "3.11.0 (main, Oct 24 2022, 18:26:48) [MSC v.1933 64 bit (AMD64)]",
+  "platform": "Windows-10-10.0.26100-SP0",
+  "trials": 5,
+  "max_message_bytes": 33554432,
+  "largest_canonical_bytes": 25165236,
+  "rows": [
+    {
+      "label": "empty",
+      "plaintext_bytes": 0,
+      "canonical_bytes": 258,
+      "block_count": 1,
+      "sample_size": 1,
+      "logical_audit_bytes": 258,
+      "share_of_object": 1.0,
+      "audit_response_bytes": 566,
+      "read_response_bytes": 444,
+      "median_audit_seconds": 0.0020402999998623272,
+      "median_read_seconds": 0.002098999999361695
+    },
+    {
+      "label": "32 B",
+      "plaintext_bytes": 32,
+      "canonical_bytes": 290,
+      "block_count": 1,
+      "sample_size": 1,
+      "logical_audit_bytes": 290,
+      "share_of_object": 1.0,
+      "audit_response_bytes": 610,
+      "read_response_bytes": 488,
+      "median_audit_seconds": 0.0014694000001327367,
+      "median_read_seconds": 0.0016725000004953472
+    },
+    {
+      "label": "256 KiB",
+      "plaintext_bytes": 262144,
+      "canonical_bytes": 262402,
+      "block_count": 65,
+      "sample_size": 65,
+      "logical_audit_bytes": 276770,
+      "share_of_object": 1.054755680215852,
+      "audit_response_bytes": 388477,
+      "read_response_bytes": 349972,
+      "median_audit_seconds": 0.006986799999140203,
+      "median_read_seconds": 0.0058690999994723825
+    },
+    {
+      "label": "4 MiB",
+      "plaintext_bytes": 4194304,
+      "canonical_bytes": 4194562,
+      "block_count": 1025,
+      "sample_size": 128,
+      "logical_audit_bytes": 569344,
+      "share_of_object": 0.13573383824103685,
+      "audit_response_bytes": 816186,
+      "read_response_bytes": 5592852,
+      "median_audit_seconds": 0.019444200001089484,
+      "median_read_seconds": 0.06586860000061279
+    },
+    {
+      "label": "16 MiB",
+      "plaintext_bytes": 16777216,
+      "canonical_bytes": 16777474,
+      "block_count": 4097,
+      "sample_size": 128,
+      "logical_audit_bytes": 577536,
+      "share_of_object": 0.03442329876356834,
+      "audit_response_bytes": 836403,
+      "read_response_bytes": 22370068,
+      "median_audit_seconds": 0.03886409999904572,
+      "median_read_seconds": 0.26283110000076704
+    },
+    {
+      "label": "max",
+      "plaintext_bytes": 25164962,
+      "canonical_bytes": 25165220,
+      "block_count": 6144,
+      "sample_size": 128,
+      "logical_audit_bytes": 576352,
+      "share_of_object": 0.022902720500754613,
+      "audit_response_bytes": 833434,
+      "read_response_bytes": 33553728,
+      "median_audit_seconds": 0.05437100000017381,
+      "median_read_seconds": 0.3882224999997561
+    }
+  ]
+}

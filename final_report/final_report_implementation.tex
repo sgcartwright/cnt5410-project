@@ -1,0 +1,171 @@
+\documentclass[10pt]{article}
+
+\usepackage[left=0.8in,right=0.8in,top=0.8in,bottom=0.8in]{geometry}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+\urlstyle{rm}
+\usepackage{url}
+\usepackage{amsmath}
+\usepackage{booktabs}
+
+\title{CNT 5410: Computer and Network Security\\
+  \Large Final Report: {\textcolor{purple}{[Option 1] Secure Object Store}}\\
+  \normalsize Group 7}
+
+\author{Steven Cartwright\\stevencartwright@ufl.edu
+  \and Zhengqi Li\\lizhengqi@ufl.edu
+  \and Yufan Liu\\yufan.liu@ufl.edu}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+
+The Secure Object Store is a Python 3 client--server project for storing and sharing objects. An object consists of a byte array and associated metadata. Registered clients can upload, list, and download objects. The owner of an object controls who can read or replace it. We began with a trusted-server model in which the server authorizes each request and enforces the current access-control policy~\cite{group7prelim}.
+
+A storage service can acknowledge an upload and later discard, alter, or withhold the object. With client-side authenticated encryption, a client can detect tampering when it obtains and decrypts an object, but checking a large object this way requires downloading it. In the expanded threat model, we proposed sampling encrypted blocks and checking them against a commitment held by the client~\cite{group7expanded}. This report describes the implementation of that design. The client keeps a local Merkle checkpoint, audits a pinned version over TLS, and rejects a response that does not match the checkpoint. We measure how often a 128-block sample detects missing blocks, and we compare audit traffic and latency with a full read on the same objects.
+
+\section{Background \& Related Work}
+
+We use STRIDE to identify threats across the client--server trust boundary and state the trust assumptions separately from the security goals~\cite{anderson2008,microsoftstride}. The preliminary model uses a server-authenticated TLS channel and application-level client authentication. Application requests can be repeated even when the transport is secure, so writes and sharing changes also need request freshness checks. The baseline design excludes TLS 1.3 early data for application requests because it is replayable~\cite{rfc8446}.
+
+In the expanded model, a Merkle root commits to the ordered blocks of one encrypted object version. The client verifies an individual block by hashing it with its position and metadata, then using the sibling hashes on its path to the trusted root. The root must come from a trusted checkpoint. A root supplied by the same server during the audit would let the server authenticate its own replacement data.
+
+Proofs of retrievability motivate checking outsourced data with a compact exchange~\cite{juels2007,shacham2008}. Those systems use an extraction guarantee to establish retrievability under their stated assumptions. Our audit has a narrower goal. It checks whether the sampled blocks match a pinned version. Recovery from missing blocks would require additional redundancy or another copy.
+
+\section{Threat Model}
+
+\subsection{Trusted-server baseline}
+
+The baseline assumes that the server, its host, and its administrator enforce the object-store policy. Honest clients trust their endpoints and obtain the server trust anchor and their initial credentials through a trusted setup channel. They treat the network and other clients as untrusted. A network adversary may observe, modify, delay, drop, or replay traffic. An unauthenticated outsider can attempt to impersonate a client or consume resources. A malicious registered client may present another user's object ID, submit malformed input, or request a permission it does not have.
+
+Assets include object contents and metadata, credentials and keys, ownership and access-control state, audit records, and service resources. The baseline seeks confidentiality and integrity in transit, authentication, owner-only writes and sharing changes, read-only recipient access, replay resistance, auditability, and best-effort availability. Ownership comes from the authenticated identity. A list or download uses the current read policy, and a reader cannot write or delegate access. Revocation applies to authorization decisions made after the change. A recipient may retain data already received.
+
+\subsection{Malicious storage server}
+
+Our expanded model permits a compromised host or dishonest storage operator. The server controls ciphertext, metadata, indexes, and server logs. It may discard blocks, return altered or stale data, selectively refuse service, or show different versions to different clients. Its access-control checks and logs remain useful during honest operation. Against a malicious server, evidence must come from the data and the client's own trusted state.
+
+Clients trust their code, endpoints, random number generator, independently authenticated public keys, and durable checkpoints. The design uses a per-object AES-GCM key, unique nonces under each key, unforgeable signatures, and collision-resistant SHA-256. Encryption keys stay with authorized clients. We allow leakage of access patterns and approximate object sizes. Endpoint compromise, supply-chain compromise, side channels, large-scale denial of service, and cross-client consistency without coordination are outside the model. A recipient may retain previously authorized plaintext or keys, and a client cannot force a malicious server to answer a request.
+
+The additional security goal is detection of missing or changed data for a particular version. A client with a retained checkpoint can detect rollback relative to that checkpoint. A recipient who has pinned a shared snapshot needs an authenticated update to learn that the owner has published a newer one. A client without a trusted checkpoint needs a trusted recovery path before it can make a freshness claim.
+
+\section{Methods}
+
+The implementation is the Python package under \texttt{src/code}. It keeps the skeleton's password-derived Ed25519 and X25519 keys, AES-GCM payload encryption, CEK wrapping, framed JSON messages, and signed authenticators, and it fills in storage, sharing, and the Merkle audit. The evaluation in Section~\ref{sec:results} uses that code.
+
+\paragraph{Transport and request authentication.}
+The server accepts only TLS~1.3. On first launch it writes a self-signed certificate under the storage root and prints the SHA-256 fingerprint of the certificate. The client config pins that fingerprint and aborts if the peer certificate differs. CPython's \texttt{ssl} module has no API for TLS~1.3 early data, and both sides set the minimum and maximum version to TLS~1.3, so application data is not sent as replayable 0-RTT. Each command also carries an Ed25519 authenticator over the SHA-256 of the canonical command, a timestamp, and a fresh 16-byte nonce. The server rejects a repeated nonce inside the existing 120-second window. A write or share must name the server's current version as its base version, so a stale signed upload cannot roll an object backward.
+
+\paragraph{Object versions and checkpoints.}
+The client signs the plaintext, encrypts it with AES-GCM under a per-object 256-bit key, and uses a fresh 12-byte nonce for every version. Empty plaintext is allowed. The CEK is wrapped to the owner's X25519 key and to each current read recipient. The committed bytes are a length-prefixed encoding of the version, the ciphertext (nonce, tag, and signature included), and the wrapped keys. Those bytes are split into blocks of at most 4~KiB. The short final block keeps its real length. An encrypted empty object is still 258 bytes, so it has a block.
+
+The SHA-256 tree uses different prefixes for leaves and internal nodes. A leaf binds the 16-byte object ID, the version, the block index, the block length, and the block bytes. An unpaired node is promoted unchanged. The local descriptor stores the root, version, block size, block count, total length, and, for the owner, the CEK. The server stores each version as an opaque file and can recompute proofs from those bytes. It does not return a root for the client to trust. The server-side ownership index is only a list of object IDs. It is not the freshness anchor. The client's checkpoint file is.
+
+The owner writes the new descriptor as pending before the upload and replaces the current checkpoint only after the server accepts it. A timeout or a dropped connection leaves the previous checkpoint in place and reports a pending write. The next operation tries to read that pending version back; it commits the descriptor only if the bytes match, and it drops the pending record if the server is still on the older version. A recipient verifies an owner-signed descriptor with the owner's public key from the recipient's local trust map, not from the server, and pins that snapshot. The signature covers the object, version, root, tree shape, recipient signing key, and expiration. After revocation, the owner's next write generates a new CEK. Delete removes the server's version files and deletes the local checkpoint, including the CEK.
+
+\paragraph{Authorization.}
+Signup registers the username, signing key, and encryption key. The owner receives read, write, share, delete, and audit. A share grant is read-only: the recipient gets info, read, and audit until the expiration timestamp. A read-only recipient cannot write, share, or delete. Missing objects, expired grants, and unauthorized requests all return ``Invalid object ID.'' The server logs the command, the signing key, the object ID, and the outcome, and it does not log plaintext or keys. Stored bytes are limited to 64~MiB per user. Each signing key may send 100 authenticated requests per 10 seconds. One framed message is at most 32~MiB. Because commands are base64 JSON, the largest canonical object that still fits in a share request is 25,165,236 bytes.
+
+\paragraph{Audit and full read.}
+For an object with $n$ blocks, the client samples $c=\min(128,n)$ distinct indexes with \texttt{secrets.SystemRandom}. The request carries the object ID, the pinned version, the indexes, and a fresh 16-byte request ID. The server returns the requested ciphertext blocks and their sibling hashes. The client checks the request ID, the version, exact index coverage, the expected block lengths, the proof shape implied by $n$, and every path against the local root. The states are \texttt{verified}, \texttt{invalid\_proof}, \texttt{unavailable}, and \texttt{timeout}. A timeout is a failure to finish the exchange. It is not evidence that a block was deleted.
+
+A full read of a pinned version rebuilds the tree from the downloaded bytes, checks the root and length, unwraps the CEK, and checks the AES-GCM tag and the owner signature. A read with no local checkpoint can still decrypt, and the result is marked unpinned. Tree construction is linear in $n$. With distinct proofs, the audit returns up to $cB+32c\lceil\log_2 n\rceil$ bytes of blocks and sibling hashes for block size $B$. Promotion can make a path shorter than that bound, and a short tail block is smaller than $B$. The measurements below use the bytes actually returned.
+
+\paragraph{Evaluation procedure.}
+We calculated the exact detection probability for a fixed set of missing blocks and simulated $100{,}000$ audits per scenario with $n=4096$ and $c=128$. Each trial draws indexes uniformly without replacement and stops on the first missing block. After an intact draw, the remaining population shrinks by one and the missing count stays fixed. The generator is xorshift32 with shifts $(13,17,5)$, seed $5410$, one stream across rows in ascending missing-block count, and rejection sampling before reducing each draw to the current population size. This simulation does not run the client, the server, or the Merkle verifier. The command is \texttt{python sampling.py} from \texttt{src/code}; the same function runs inside \texttt{pytest}.
+
+Separately, \texttt{python -m pytest} from \texttt{src} runs the unit tests and a local TLS server. \texttt{python eval/run\_measurements.py} uploads each object, then takes the median of five audits and five full reads. The host was Windows 10.0.26100, CPython 3.11.0, \texttt{cryptography} 44.0.2, and \texttt{pytest} 8.3.5. Key derivation in the timing run used the production PBKDF2-HMAC-SHA256 iteration count of 100{,}000. The client and server were on localhost.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Detection probability and sampling simulation}
+
+If $d$ of $n$ blocks are unavailable before the challenge, the probability of drawing all $c$ blocks from the intact set is
+\[
+  P_{\mathrm{miss}}=\frac{\binom{n-d}{c}}{\binom{n}{c}}\leq(1-d/n)^c.
+\]
+The miss probability is zero when fewer than $c$ blocks remain intact. For at least 10\% block loss and $c=128$, the upper bound is $0.9^{128}\approx1.39\times10^{-6}$. When one block is missing, the one-audit detection probability is exactly $c/n$. When $n\leq128$, the audit requests every block. With $k$ independent challenges and a static loss set, the probability that all audits miss the loss is $P_{\mathrm{miss}}^k$.
+
+\begin{table}[h!]
+\centering
+\caption{Detection in 100,000 simulated audits per row with 4,096 total blocks and 128 sampled blocks. The generator and seed are those in Section~4.}
+\label{tab:detection}
+\begin{tabular}{rrrr}
+\toprule
+Missing blocks & Exact detection & Detected trials & Simulated detection \\
+\midrule
+0   & 0.0000\%  & 0       & 0.0000\% \\
+1   & 3.1250\%  & 3,154   & 3.1540\% \\
+41  & 72.9693\% & 72,872  & 72.8720\% \\
+205 & 99.8743\% & 99,877  & 99.8770\% \\
+410 & 99.99989\% & 100,000 & 100.0000\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:detection} is the output of that run. With one missing block, a single audit detected the loss in 3,154 of 100,000 trials. With 205 missing blocks, 123 trials missed the loss. The exact model expects about 126 misses in 100,000 trials. The 410-block row produced no misses. The exact model still assigns that row a miss probability of about $1.09\times10^{-6}$, or about 0.11 expected misses in 100,000 trials. Every simulated rate was within one percentage point of the exact value, which is the tolerance enforced by the test.
+
+\subsection{Measured transfer and latency}
+
+Table~\ref{tab:transfer} reports the Merkle payload that the client checked: the sampled ciphertext bytes plus 32 bytes for each sibling hash. It does not include the JSON wrapper or the TLS record layer. ``Share of object'' divides that payload by the canonical object size. The 256~KiB object has 65 blocks, so the audit requests every block and the proofs make the logical payload larger than the object. From 4~MiB upward the sample stays at 128 blocks. The logical audit size stays near 570~KiB while the object grows. At the largest object that fits in one 32~MiB message, the logical audit is 2.29\% of the canonical object.
+
+The on-wire response bodies, which are base64 JSON inside the length-prefixed frame, are larger. For the 16~MiB plaintext the audit body was 836,362 bytes and the full-read body was 22,370,068 bytes. For the maximum object the audit body was 833,234 bytes and the full-read body was 33,553,728 bytes. Base64 expands both responses, and the audit pays extra for proof structure, but the audit remains a few percent of the full read once the sample stops growing.
+
+\begin{table}[h!]
+\centering
+\caption{Measured audit payload on localhost. Canonical bytes are the committed ciphertext and headers. Audit bytes are sampled blocks plus sibling hashes.}
+\label{tab:transfer}
+\begin{tabular}{lrrrrr}
+\toprule
+Plaintext & Canonical & Blocks & Sample & Audit bytes & Share \\
+\midrule
+empty   & 258        & 1     & 1   & 258      & 100\% \\
+32 B    & 290        & 1     & 1   & 290      & 100\% \\
+256 KiB & 262,402    & 65    & 65  & 276,770  & 105.48\% \\
+4 MiB   & 4,194,562  & 1,025 & 128 & 569,344  & 13.57\% \\
+16 MiB  & 16,777,474 & 4,097 & 128 & 577,536  & 3.44\% \\
+24.00 MiB & 25,165,220 & 6,144 & 128 & 576,256 & 2.29\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:latency} is the median of five trials after the object was already stored. On this host the 4~MiB audit returned in 24~ms and the full read in 86~ms. At 16~MiB those medians were 51~ms and 429~ms. At the maximum object they were 83~ms and 549~ms. The 256~KiB audit was slightly slower than the full read, 8.0~ms against 6.3~ms, because it transferred every block plus proofs. A single-block object has an empty sibling path, so the logical audit size equals the object. The JSON audit response is still larger than the full-read response: 566 bytes versus 444 bytes for the empty object.
+
+\begin{table}[h!]
+\centering
+\caption{Median localhost latency over five trials, in milliseconds, from request send through client verification.}
+\label{tab:latency}
+\begin{tabular}{lrr}
+\toprule
+Plaintext & Audit & Full read \\
+\midrule
+empty & 1.5 & 1.6 \\
+32 B & 2.5 & 1.5 \\
+256 KiB & 8.0 & 6.3 \\
+4 MiB & 24.4 & 85.8 \\
+16 MiB & 50.7 & 429.3 \\
+24.00 MiB & 82.8 & 548.7 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{End-to-end verification}
+
+\texttt{python -m pytest} from \texttt{src} reported 21 passed tests on the host above. The tests cover Merkle shapes from one block through non-power-of-two widths, tampered blocks, swapped blocks, truncated proofs, and a proof bound to a different object ID. They cover empty plaintext, AES-GCM rejection, descriptor signatures, and expired authenticators. The TLS tests require TLS~1.3 and reject a wrong certificate pin.
+
+Against a live server, an owner can write and read an empty object, a short object, and a 9,000-byte object whose tree is not a power of two, then audit each one. A second user receives the same ``Invalid object ID'' for a missing ID and for an object they cannot access, and cannot write that object. A read-only share lets the recipient pin, read, and audit the granted version. The recipient cannot write or share it. After the owner publishes a newer version, the recipient's pin still verifies the older snapshot, and the recipient does not adopt the new version. Revocation makes the recipient's later read fail, and the owner's next write uses a different CEK. A replayed authenticator is rejected, as is a write that names an old base version. Reloading the checkpoint file in a new process still verifies the object. Replacing a stored version with a bit-flipped copy, a 10-byte truncation, or another object's bytes makes the audit return \texttt{invalid\_proof}. Deleting the version file makes it return \texttt{unavailable}. When the write exchange times out, the client leaves the previous checkpoint in place and records a pending write. That outcome is not reported as an invalid proof. Delete removes the local CEK. An oversize canonical blob is rejected, and a share whose expiration is already past is rejected.
+
+\section{Conclusions}
+
+A client-held checkpoint gives an audit a version it can verify independently of the storage server. The implementation enforces that check: the server is not asked for a trusted root, and tampered, truncated, substituted, and missing versions fail closed as an invalid proof or as unavailable service. A lost upload response does not move the checkpoint forward.
+
+With 128 samples, widespread loss is unlikely to survive one audit, and on this host an audit of a multi-megabyte object returns several times faster than a full read while moving a few percent as much application data. The single-block and small-object cases do not get that saving, because the sample includes every block and the proofs add bytes. A single missing block among 4,096 is still detected only about 3\% of the time in one audit. Data recovery and cross-client freshness remain separate goals. They would require redundancy and a way for clients to compare authenticated state. The 32~MiB message cap also means this store does not hold the 100~MiB object used in the earlier estimate. Within the objects it can store, the measured sample behaves as that estimate predicted: once the sample size stops growing, extra object size barely increases the audit.
+
+\bibliography{refs}
+\bibliographystyle{plain}
+
+\end{document}

@@ -1,0 +1,111 @@
+\documentclass[10pt]{article}
+
+\usepackage[left=0.8in,right=0.8in,top=0.15in,bottom=0.8in]{geometry}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+\urlstyle{rm}
+\usepackage{url}
+
+\usepackage[compact]{titlesec}
+
+
+\title{CNT 5410: Computer and Network Security\\
+	\Large \textcolor{purple}{[Option 1]} Expanded Threat Model: Secure Object Store} 
+	
+
+%% TODO: your name and email go here (all members of the group)
+%% Add/remove as needed and designate a point of contact / leader
+\author{
+        Your Name \\{\em (Point of Contact)} \\
+        email1@ufl.edu\\
+        \and
+        Group Member 2's Name \\
+        email2@ufl.edu\\
+        \and
+        Group Member 3's Name \\
+        email3@ufl.edu\\
+        \and
+        Group Member 4's Name \\
+        email4@ufl.edu\\
+        \and
+        Group Member 5's Name \\
+        email5@ufl.edu\\
+}
+
+% set the date to today
+\date{\today}
+
+
+\begin{document} % start document tag
+
+\maketitle
+
+
+%%% Remember: writing counts! (try to be clear and concise.)
+%%% the whole proposal should be 1-2 pages (in 10pt font)
+
+%% You do NOT need to change anything in this section
+%% The description of the project is intentionally left open-ended and underspecified.
+%%
+\section{Goal}
+
+We are building a secure object store application in Python3. What secure means here is intentionally left undefined (fill in the next section).
+
+An object is a byte array and some associated metadata bundled into a single package. The application will consist of server and client code. The server stores objects for multiple clients securely. Clients can connect to the server, list, download, and upload objects.
+
+Review the project sessions and provided code skeleton for more context.
+
+
+%%% Remember: writing counts! (try to be clear and concise.)
+%%% the entire document can be 1 page (in 10pt font)
+
+%% TODO: describe your preliminary threat model (about 1/2 page)
+%% Recall the threat model is the assumed set of capabilities of an attacker.
+%% Note: capabilities can be computational resources, knowledge, etc.
+%% Refer to course slides for more information.
+%% 
+%% Must address:
+%% - What could potentially happen?
+%% - Who are the adversaries? What kinds of capabilities do they have?
+%% - Who do we trust? With what task?
+%%
+%% Suggested steps:
+%% 1. Review the threat model in the project sessions
+%% 2. Complete the missing code for the client - server app
+%% 3. Identify gaps between the implementation and threat model
+%%    Note: these are important to fix independent of what you choose for your expanded threat model
+%% 4. Come up with an idea to expand your threat model and formulate it.
+%%    Ways to come up with ideas: 
+%%          (a) Brainstorm within your group
+%%          (b) Read research papers for inspiration (e.g., searchable encryption, oblivious ram, de-duplication, proofs of storage/retrievability, etc.)
+%%          (c) It comes to you in a dream?
+%%
+%% Advice: do NOT make your expanded threat model overly general. You will need to revise your implementation
+%%         to capture your proposed expanded threat model for the final project deliverables!
+%%
+\section{Expanded Threat Model}
+
+% TODO:
+Write here.
+
+
+If needed, you can cite related work (e.g., if you relied on it for your expanded threat model). For example:~\cite{anderson2008security}.
+
+
+
+%% TODO: describe your preliminary threat model (about 1/2 page)
+%% Briefly described the changes you plan to make to the codebase to address your proposed expanded threat model.
+\section{Planned Implementation Changes}
+
+% TODO:
+Write here.
+
+% references here
+{\small
+\bibliography{refs}
+\bibliographystyle{abbrv}
+}
+
+\end{document} % end tag of the document

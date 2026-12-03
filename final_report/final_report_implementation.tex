@@ -76,14 +76,14 @@ For an object with $n$ blocks, the client samples $c=\min(128,n)$ distinct index
 A full read of a pinned version rebuilds the tree from the downloaded bytes, checks the root and length, unwraps the CEK, and checks the AES-GCM tag and the owner signature. A read with no local checkpoint can still decrypt, and the result is marked unpinned. Tree construction is linear in $n$. With distinct proofs, the audit returns up to $cB+32c\lceil\log_2 n\rceil$ bytes of blocks and sibling hashes for block size $B$. Promotion can make a path shorter than that bound, and a short tail block is smaller than $B$. The measurements below use the bytes actually returned.
 
 \paragraph{Evaluation procedure.}
-We calculated the exact detection probability for a fixed set of missing blocks and simulated $100{,}000$ audits per scenario with $n=4096$ and $c=128$. Each trial draws indexes uniformly without replacement and stops on the first missing block. After an intact draw, the remaining population shrinks by one and the missing count stays fixed. The generator is xorshift32 with shifts $(13,17,5)$, seed $5410$, one stream across rows in ascending missing-block count, and rejection sampling before reducing each draw to the current population size. This simulation does not run the client, the server, or the Merkle verifier. The command is \texttt{python sampling.py} from \texttt{src/code}; the same function runs inside \texttt{pytest}.
+For the detection experiment, the client uploaded an encrypted object to a local TLS server and pinned its Merkle root. Before each audit the server-side fixture drew a fresh lost set, independently of the client's challenge. Section~\ref{sec:attacks} reports the client outcomes and compares them with the exact sampling probability. The standalone sampling simulation remains a regression test.
 
-Separately, \texttt{python -m pytest} from \texttt{src} runs the unit tests and a local TLS server. \texttt{python eval/run\_measurements.py} uploads each object, then takes the median of five audits and five full reads. The host was Windows 10.0.26100, CPython 3.11.0, \texttt{cryptography} 44.0.2, and \texttt{pytest} 8.3.5. Key derivation in the timing run used the production PBKDF2-HMAC-SHA256 iteration count of 100{,}000. The client and server were on localhost.
+For the transfer and latency measurements, \texttt{eval/run\_measurements.py} uploads each object to a local TLS server, then takes the median of five audits and five full reads. The host was Windows 10.0.26100, CPython 3.11.0, \texttt{cryptography} 44.0.2, and \texttt{pytest} 8.3.5. Key derivation in the timing run used the production PBKDF2-HMAC-SHA256 iteration count of 100{,}000. The client and server were on localhost.
 
 \section{Results}
 \label{sec:results}
 
-\subsection{Detection probability and sampling simulation}
+\subsection{Detection probability}
 
 If $d$ of $n$ blocks are unavailable before the challenge, the probability of drawing all $c$ blocks from the intact set is
 \[
@@ -91,24 +91,7 @@ If $d$ of $n$ blocks are unavailable before the challenge, the probability of dr
 \]
 The miss probability is zero when fewer than $c$ blocks remain intact. For at least 10\% block loss and $c=128$, the upper bound is $0.9^{128}\approx1.39\times10^{-6}$. When one block is missing, the one-audit detection probability is exactly $c/n$. When $n\leq128$, the audit requests every block. With $k$ independent challenges and a static loss set, the probability that all audits miss the loss is $P_{\mathrm{miss}}^k$.
 
-\begin{table}[h!]
-\centering
-\caption{Detection in 100,000 simulated audits per row with 4,096 total blocks and 128 sampled blocks. The generator and seed are those in Section~4.}
-\label{tab:detection}
-\begin{tabular}{rrrr}
-\toprule
-Missing blocks & Exact detection & Detected trials & Simulated detection \\
-\midrule
-0   & 0.0000\%  & 0       & 0.0000\% \\
-1   & 3.1250\%  & 3,154   & 3.1540\% \\
-41  & 72.9693\% & 72,872  & 72.8720\% \\
-205 & 99.8743\% & 99,877  & 99.8770\% \\
-410 & 99.99989\% & 100,000 & 100.0000\% \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-Table~\ref{tab:detection} is the output of that run. With one missing block, a single audit detected the loss in 3,154 of 100,000 trials. With 205 missing blocks, 123 trials missed the loss. The exact model expects about 126 misses in 100,000 trials. The 410-block row produced no misses. The exact model still assigns that row a miss probability of about $1.09\times10^{-6}$, or about 0.11 expected misses in 100,000 trials. Every simulated rate was within one percentage point of the exact value, which is the tolerance enforced by the test.
+\input{sections/attacks}
 
 \subsection{Measured transfer and latency}
 
@@ -156,7 +139,7 @@ empty & 1.5 & 1.6 \\
 
 \subsection{End-to-end verification}
 
-\texttt{python -m pytest} from \texttt{src} reported 21 passed tests for the base implementation on the host above. With the scheduler tests of Section~\ref{sec:scheduling}, the suite has 29 tests, all passing on the macOS host used there. The tests cover Merkle shapes from one block through non-power-of-two widths, tampered blocks, swapped blocks, truncated proofs, and a proof bound to a different object ID. They cover empty plaintext, AES-GCM rejection, descriptor signatures, and expired authenticators. The TLS tests require TLS~1.3 and reject a wrong certificate pin.
+\texttt{python -m pytest} from \texttt{src} reported 21 passed tests for the base implementation on the host above. With the scheduler tests of Section~\ref{sec:scheduling}, the suite had 29 tests, all passing on the macOS host used there. With the B1 response-fault and reproducibility tests, all 36 tests passed on Linux. The tests cover Merkle shapes from one block through non-power-of-two widths, tampered blocks, swapped blocks, truncated proofs, and a proof bound to a different object ID. They cover empty plaintext, AES-GCM rejection, descriptor signatures, and expired authenticators. The TLS tests require TLS~1.3 and reject a wrong certificate pin.
 
 Against a live server, an owner can write and read an empty object, a short object, and a 9,000-byte object whose tree is not a power of two, then audit each one. A second user receives the same ``Invalid object ID'' for a missing ID and for an object they cannot access, and cannot write that object. A read-only share lets the recipient pin, read, and audit the granted version. The recipient cannot write or share it. After the owner publishes a newer version, the recipient's pin still verifies the older snapshot, and the recipient does not adopt the new version. Revocation makes the recipient's later read fail, and the owner's next write uses a different CEK. A replayed authenticator is rejected, as is a write that names an old base version. Reloading the checkpoint file in a new process still verifies the object. Replacing a stored version with a bit-flipped copy, a 10-byte truncation, or another object's bytes makes the audit return \texttt{invalid\_proof}. Deleting the version file makes it return \texttt{unavailable}. When the write exchange times out, the client leaves the previous checkpoint in place and records a pending write. That outcome is not reported as an invalid proof. Delete removes the local CEK. An oversize canonical blob is rejected, and a share whose expiration is already past is rejected.
 
@@ -166,7 +149,7 @@ Against a live server, an owner can write and read an empty object, a short obje
 
 A client-held checkpoint gives an audit a version it can verify independently of the storage server. The implementation enforces that check: the server is not asked for a trusted root, and tampered, truncated, substituted, and missing versions fail closed as an invalid proof or as unavailable service. A lost upload response does not move the checkpoint forward.
 
-With 128 samples, widespread loss is unlikely to survive one audit, and on this host an audit of a multi-megabyte object returns several times faster than a full read while moving a few percent as much application data. The single-block and small-object cases do not get that saving, because the sample includes every block and the proofs add bytes. A single missing block among 4,096 is still detected only about 3\% of the time in one audit. Randomized repeated audits close that gap over time, and the measured number of audits matched the geometric model, but 99\% detection of one lost block costs about five full reads in total bytes (Section~\ref{sec:scheduling}). Data recovery and cross-client freshness remain separate goals. They would require redundancy and a way for clients to compare authenticated state. The 32~MiB message cap also means this store does not hold the 100~MiB object used in the earlier estimate. Within the objects it can store, the measured sample behaves as that estimate predicted: once the sample size stops growing, extra object size barely increases the audit.
+With 128 samples, widespread loss is unlikely to survive one audit, and on this host an audit of a multi-megabyte object returns several times faster than a full read while moving a few percent as much application data. The single-block and small-object cases do not get that saving, because the sample includes every block and the proofs add bytes. A single missing block among 4,097 is still detected only about 3\% of the time in one audit. Randomized repeated audits close that gap over time, and the measured number of audits matched the geometric model, but 99\% detection of one lost block costs about five full reads in total bytes (Section~\ref{sec:scheduling}). Data recovery and cross-client freshness remain separate goals. They would require redundancy and a way for clients to compare authenticated state. The 32~MiB message cap also means this store does not hold the 100~MiB object used in the earlier estimate. Within the objects it can store, the measured sample behaves as that estimate predicted: once the sample size stops growing, extra object size barely increases the audit.
 
 \bibliography{refs}
 \bibliographystyle{plain}

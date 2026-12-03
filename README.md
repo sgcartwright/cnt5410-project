@@ -83,7 +83,11 @@ Run these from `src/code`. The examples use the Windows venv path; on macOS or L
 & "..\.venv\Scripts\python.exe" client.py "..\..\run\alice.json" info <object_id>
 & "..\.venv\Scripts\python.exe" client.py "..\..\run\alice.json" audit <object_id>
 & "..\.venv\Scripts\python.exe" client.py "..\..\run\alice.json" delete <object_id>
+& "..\.venv\Scripts\python.exe" client.py "..\..\run\alice.json" audit-watch <object_id> [<object_id> ...] [--mean-seconds 60] [--count 10]
+& "..\.venv\Scripts\python.exe" client.py "..\..\run\alice.json" audit-log [<object_id>]
 ```
+
+`audit-watch` audits at random times: the gap between audits is exponentially distributed with the given mean (default 60 seconds), and each audit picks one of the listed objects at random, so the server cannot predict when or what is checked. It stops on the first failed proof, records timeouts and unavailable responses without stopping, and runs until `--count` audits or Ctrl+C. Every result is appended to a local log next to the checkpoint file, `<username>-checkpoints.json.audit.jsonl` (override with `"audit_log_path"` in the config). The log holds the object, version, sample shape, and status, never keys or plaintext. `audit-log` prints it.
 
 `new` prints the object id. `public-keys` prints the signing and encryption public keys. Checkpoints are stored next to the config as `<username>-checkpoints.json`.
 
@@ -132,6 +136,7 @@ PowerShell:
 ```powershell
 & ".\.venv\Scripts\python.exe" -m pytest
 & ".\.venv\Scripts\python.exe" eval\run_measurements.py
+& ".\.venv\Scripts\python.exe" eval\run_repeated_audits.py --trials 1000
 ```
 
 bash:
@@ -139,6 +144,9 @@ bash:
 ```bash
 .venv/bin/python -m pytest
 .venv/bin/python eval/run_measurements.py
+.venv/bin/python eval/run_repeated_audits.py --trials 1000
 ```
 
 `pytest` includes the 100,000-trial sampling simulation and the client/server tests. The measurement script writes `src/eval/measurement_results.json`. The simulation writes `src/eval/sampling_results.json`.
+
+`run_repeated_audits.py` stores an 8 MiB object, simulates a server that lost one block but kept the original Merkle hashes, and counts how many real audits the client needs to detect it. It writes `src/eval/repeated_audit_results.json` and the figure `src/eval/repeated_audit_cdf.png` (matplotlib), and compares the result with `1 - (1 - c/n)^k`. The simulated adversary wraps the server's audit handler for that run only. A 1,000-trial run takes a few minutes on localhost.

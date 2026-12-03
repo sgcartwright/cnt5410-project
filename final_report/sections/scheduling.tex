@@ -1,0 +1,52 @@
+% Audit scheduling and repeated audits (B2). Included from the main report with
+% \input{sections/scheduling}. Numbers come from src/eval/repeated_audit_results.json.
+
+\section{Audit Scheduling and Repeated Audits}
+\label{sec:scheduling}
+
+A single audit detects one lost block among $n$ with probability only $c/n$: 3.1\% for a 16~MiB object. The expanded threat model therefore called for audits ``on demand or on a randomized client-side schedule'' and for outcomes to be recorded locally rather than in server logs~\cite{group7expanded}. This section describes how we implemented both and measures how detection grows with repeated audits.
+
+\paragraph{Randomized schedule.}
+The \texttt{audit-watch} command (module \texttt{scheduler.py}) waits for an exponentially distributed interval with a configurable mean, drawn from \texttt{random.SystemRandom}, and then audits an object chosen uniformly from the watched set. Audits therefore arrive as a Poisson process. Because exponential gaps are memoryless, the time since the last audit tells the server nothing about when the next one will come, so it cannot pick a ``safe'' window in which to discard data and restore it later. Each audit still draws a fresh 128-index sample, so the server cannot predict which blocks will be challenged either. The scheduler stops on the first \texttt{invalid\_proof}. A \texttt{timeout} or \texttt{unavailable} result is recorded but does not stop it, matching the threat model's rule that refused service is not evidence of deletion. After a timeout the client reconnects, so that a late reply cannot desynchronize the framed stream.
+
+\paragraph{Local audit log.}
+Every scheduled audit appends one JSON line to a file next to the client's checkpoint, and the file is flushed and \texttt{fsync}ed after each write. A record holds the time, object ID, pinned version, sample size, block count, status, error message, and logical bytes. It never holds keys, plaintext, or block contents; a test checks that the plaintext does not appear in the log. \texttt{audit-log} prints the history. The client can thus show which version it last verified and when, without relying on the server's own log, which a malicious server controls.
+
+\paragraph{Experiment.}
+We stored an 8~MiB object ($n=2049$ blocks, so one audit samples $c=128$ and detects a single lost block with probability $p=c/n=6.25\%$). We then simulated a server that had lost one block but kept the original Merkle node hashes. Such a server can answer every intact block with a valid proof and fails only when the lost block is sampled, which is exactly the case the sampling bound describes. The simulation wraps the server's audit handler for the experiment only; \texttt{server.py} is unchanged. In each of 1{,}000 trials the server lost a different uniformly chosen block, and the real client audited (over TLS, with full Merkle verification) until it reported \texttt{invalid\_proof}. The number of audits $K$ needed is geometric, with $\Pr[K\le k]=1-(1-c/n)^k$. This expression is exact, because each audit's sample is independent and has a $c/n$ chance of containing the lost block.
+
+\begin{figure}[h!]
+\centering
+\includegraphics[width=0.78\linewidth]{figures/repeated_audit_cdf.png}
+\caption{Fraction of 1{,}000 trials in which the single lost block was detected within $k$ audits (step curve) against the exact geometric CDF (dashed). The dotted lines mark the $k_{99}=72$ audits needed for 99\% detection.}
+\label{fig:repeated}
+\end{figure}
+
+Figure~\ref{fig:repeated} shows the result. The 1{,}000 trials took 16{,}067 audits in total. The mean was $16.02$ audits (95\% CI $15.08$--$16.95$) against an expected $n/c=16.01$, and the median was 11, equal to the theoretical $k_{50}=11$. The largest gap between the empirical and exact CDFs was $0.030$, below the 5\% Kolmogorov--Smirnov critical value $1.36/\sqrt{1000}\approx0.043$. Every failure was reported as \texttt{invalid\_proof}; no trial ended in a timeout or hit the 2{,}000-audit cap. The median audit took 13.0~ms on a separate localhost host (macOS on Apple silicon, CPython 3.14.5, \texttt{cryptography} 44.0.2).
+
+We also flipped one bit in the stored file in 50 further trials. All 50 were detected by the \emph{first} audit. Our server rebuilds the tree from disk for each audit, so a corrupted block changes the sibling hashes on every path, and any sample fails against the client's root. The sampling bound is therefore the relevant number only against an adversary that deliberately keeps the old hashes to hide a loss; accidental disk corruption under this server is caught at once.
+
+\paragraph{Cost of repeated audits.}
+Table~\ref{tab:repeated} prices 99\% detection of a single lost block, $k_{99}=\lceil\ln 0.01/\ln(1-c/n)\rceil$, using the logical audit bytes measured in Table~\ref{tab:transfer} and in this run. Reaching 99\% costs about five times the data of one full read, at every object size. The ratio does not depend on $n$: $k_{99}\approx 4.6\,n/c$, and each audit returns about $c$ blocks plus their proofs, so the total is about $4.6\times(1+32\lceil\log_2 n\rceil/B)$ times the object size. If the client spends one full read's worth of data on audits, it detects a single lost block only about 60\% of the time. A full read, by contrast, rebuilds the whole tree and detects the loss with certainty.
+
+\begin{table}[h!]
+\centering
+\caption{Audits needed for 99\% detection of one lost block, and their total logical bytes relative to one full read of the canonical object. ``Break-even'' is the number of audits that move as many bytes as one full read, and the probability that they detect the loss.}
+\label{tab:repeated}
+\begin{tabular}{lrrrrrr}
+\toprule
+Plaintext & Blocks $n$ & $c/n$ & $k_{99}$ & $k_{99}$ audit bytes & vs.\ full read & Break-even (detects) \\
+\midrule
+4 MiB   & 1,025 & 12.49\% & 35  & 19,927,040  & 4.75$\times$ & 7.4 (60.7\%) \\
+8 MiB   & 2,049 & 6.25\%  & 72  & 41,287,680  & 4.92$\times$ & 14.6 (59.5\%) \\
+16 MiB  & 4,097 & 3.12\%  & 146 & 84,320,256  & 5.03$\times$ & 29.1 (60.2\%) \\
+24.00 MiB & 6,144 & 2.08\% & 219 & 126,221,088 & 5.02$\times$ & 43.7 (59.6\%) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{What this means for scheduling.}
+Sampling and full reads answer different questions. Against widespread loss, one audit is already decisive and costs a few percent of a full read (Section~\ref{sec:results}). Against a single lost block, repeated audits are the only option that does not download the object, and their benefit comes from spreading the check over time: with hourly audits of an 8~MiB object, the expected time to detect one lost block is $n/c\approx16$ hours, and 99\% detection takes 72 hours. Detection is not cheaper than a full read in total bytes. A client that wants certainty about every block should combine frequent random audits with an occasional full read. Making single-block loss as visible as widespread loss requires erasure coding, which spreads any unrecoverable loss across many blocks; we leave it as future work, as in the expanded model.
+
+\paragraph{Limits.}
+The scheduler runs only while the client process runs; a server that discards data after the last audit is caught only by a later one. Audits detect loss but do not recover data. A passing audit certifies the sampled blocks of the pinned version at that moment, not future availability. The cached-hash adversary is simulated by wrapping the server's handler; it models what a server that lost a block can and cannot produce, but it is not a separate malicious implementation.

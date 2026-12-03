@@ -18,6 +18,7 @@ import tlsutil
 import utils
 from checkpoint import CheckpointStore
 from limits import MAX_SAMPLE
+from scheduler import AuditLog, AuditScheduler, audit_log_path_for
 
 
 def load_config(config_path):
@@ -580,6 +581,77 @@ def json_info(info):
     return "\n".join(lines)
 
 
+def _parse_watch_args(args):
+    """Parse: <object_id> [<object_id> ...] [--mean-seconds S] [--count K]."""
+    object_ids = []
+    mean_seconds = 60.0
+    count = None
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in ("--mean-seconds", "--count"):
+            assert index + 1 < len(args), f"{arg} needs a value"
+            value = args[index + 1]
+            if arg == "--mean-seconds":
+                mean_seconds = float(value)
+                assert mean_seconds > 0, "--mean-seconds must be positive"
+            else:
+                count = int(value)
+                assert count > 0, "--count must be positive"
+            index += 2
+        else:
+            object_ids.append(arg)
+            index += 1
+    assert object_ids, "Usage: audit-watch <object_id> [...] [--mean-seconds S] [--count K]"
+    return object_ids, mean_seconds, count
+
+
+def _format_record(record):
+    line = (
+        f"{record['timestamp']} {record['object_id']} v{record['version']} "
+        f"{record['status']}"
+    )
+    if record["status"] == "verified":
+        line += f" sample {record['sample_size']}/{record['block_count']}"
+    elif record.get("message"):
+        line += f" ({record['message']})"
+    return line
+
+
+def _audit_watch(session, args, config, config_path):
+    object_ids, mean_seconds, count = _parse_watch_args(args)
+    log = AuditLog(audit_log_path_for(config, session.checkpoint.path, config_path))
+    scheduler = AuditScheduler(
+        session, object_ids, mean_seconds, log, max_audits=count,
+        on_result=lambda record: print(_format_record(record), flush=True),
+    )
+    print(
+        f"auditing {len(object_ids)} object(s), mean interval {mean_seconds:g}s, "
+        f"log {log.path}",
+        file=sys.stderr,
+    )
+    try:
+        summary = scheduler.run()
+    except KeyboardInterrupt:
+        print("stopped", file=sys.stderr)
+        return
+    counts = ", ".join(f"{key}={value}" for key, value in summary["counts"].items() if value)
+    print(f"audit-watch finished after {summary['audits']} audit(s): {counts or 'none'}")
+    if summary["stopped_on_failure"]:
+        print("audit-watch stopped: a proof failed verification")
+
+
+def _print_audit_log(config, config_path, object_id=None):
+    checkpoint_path = checkpoint_path_for(config, config_path)
+    log = AuditLog(audit_log_path_for(config, checkpoint_path, config_path))
+    records = log.records(object_id)
+    if not records:
+        print("no audit records")
+        return
+    for record in records:
+        print(_format_record(record))
+
+
 def main(config_path):
     """Main client entry point."""
     assert isinstance(config_path, str) and len(config_path) > 0, "Config path must be non-empty string"
@@ -595,6 +667,9 @@ def main(config_path):
         keys = session.public_keys()
         print(f"signing_public_key_b64: {keys['signing_public_key_b64']}")
         print(f"encryption_public_key_b64: {keys['encryption_public_key_b64']}")
+        return
+    if command == "audit-log":
+        _print_audit_log(config, config_path, sys.argv[3] if len(sys.argv) >= 4 else None)
         return
 
     server_ip = config.get("server_ip", "127.0.0.1")
@@ -640,6 +715,9 @@ def main(config_path):
         elif command == "audit":
             assert len(sys.argv) >= 4, "Usage: audit <object_id>"
             response = session.audit(sys.argv[3])
+        elif command == "audit-watch":
+            _audit_watch(session, sys.argv[3:], config, config_path)
+            return
         elif command == "delete":
             assert len(sys.argv) >= 4, "Usage: delete <object_id>"
             response = session.delete(sys.argv[3])

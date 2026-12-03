@@ -9,6 +9,7 @@
 \usepackage{url}
 \usepackage{amsmath}
 \usepackage{booktabs}
+\usepackage{graphicx}
 
 \title{CNT 5410: Computer and Network Security\\
   \Large Final Report: {\textcolor{purple}{[Option 1] Secure Object Store}}\\
@@ -155,15 +156,17 @@ empty & 1.5 & 1.6 \\
 
 \subsection{End-to-end verification}
 
-\texttt{python -m pytest} from \texttt{src} reported 21 passed tests on the host above. The tests cover Merkle shapes from one block through non-power-of-two widths, tampered blocks, swapped blocks, truncated proofs, and a proof bound to a different object ID. They cover empty plaintext, AES-GCM rejection, descriptor signatures, and expired authenticators. The TLS tests require TLS~1.3 and reject a wrong certificate pin.
+\texttt{python -m pytest} from \texttt{src} reported 21 passed tests for the base implementation on the host above. With the scheduler tests of Section~\ref{sec:scheduling}, the suite has 29 tests, all passing on the macOS host used there. The tests cover Merkle shapes from one block through non-power-of-two widths, tampered blocks, swapped blocks, truncated proofs, and a proof bound to a different object ID. They cover empty plaintext, AES-GCM rejection, descriptor signatures, and expired authenticators. The TLS tests require TLS~1.3 and reject a wrong certificate pin.
 
 Against a live server, an owner can write and read an empty object, a short object, and a 9,000-byte object whose tree is not a power of two, then audit each one. A second user receives the same ``Invalid object ID'' for a missing ID and for an object they cannot access, and cannot write that object. A read-only share lets the recipient pin, read, and audit the granted version. The recipient cannot write or share it. After the owner publishes a newer version, the recipient's pin still verifies the older snapshot, and the recipient does not adopt the new version. Revocation makes the recipient's later read fail, and the owner's next write uses a different CEK. A replayed authenticator is rejected, as is a write that names an old base version. Reloading the checkpoint file in a new process still verifies the object. Replacing a stored version with a bit-flipped copy, a 10-byte truncation, or another object's bytes makes the audit return \texttt{invalid\_proof}. Deleting the version file makes it return \texttt{unavailable}. When the write exchange times out, the client leaves the previous checkpoint in place and records a pending write. That outcome is not reported as an invalid proof. Delete removes the local CEK. An oversize canonical blob is rejected, and a share whose expiration is already past is rejected.
+
+\input{sections/scheduling}
 
 \section{Conclusions}
 
 A client-held checkpoint gives an audit a version it can verify independently of the storage server. The implementation enforces that check: the server is not asked for a trusted root, and tampered, truncated, substituted, and missing versions fail closed as an invalid proof or as unavailable service. A lost upload response does not move the checkpoint forward.
 
-With 128 samples, widespread loss is unlikely to survive one audit, and on this host an audit of a multi-megabyte object returns several times faster than a full read while moving a few percent as much application data. The single-block and small-object cases do not get that saving, because the sample includes every block and the proofs add bytes. A single missing block among 4,096 is still detected only about 3\% of the time in one audit. Data recovery and cross-client freshness remain separate goals. They would require redundancy and a way for clients to compare authenticated state. The 32~MiB message cap also means this store does not hold the 100~MiB object used in the earlier estimate. Within the objects it can store, the measured sample behaves as that estimate predicted: once the sample size stops growing, extra object size barely increases the audit.
+With 128 samples, widespread loss is unlikely to survive one audit, and on this host an audit of a multi-megabyte object returns several times faster than a full read while moving a few percent as much application data. The single-block and small-object cases do not get that saving, because the sample includes every block and the proofs add bytes. A single missing block among 4,096 is still detected only about 3\% of the time in one audit. Randomized repeated audits close that gap over time, and the measured number of audits matched the geometric model, but 99\% detection of one lost block costs about five full reads in total bytes (Section~\ref{sec:scheduling}). Data recovery and cross-client freshness remain separate goals. They would require redundancy and a way for clients to compare authenticated state. The 32~MiB message cap also means this store does not hold the 100~MiB object used in the earlier estimate. Within the objects it can store, the measured sample behaves as that estimate predicted: once the sample size stops growing, extra object size barely increases the audit.
 
 \bibliography{refs}
 \bibliographystyle{plain}

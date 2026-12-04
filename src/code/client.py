@@ -699,8 +699,12 @@ def main(config_path):
             assert len(sys.argv) >= 4, "Usage: read <object_id>"
             response = session.read(sys.argv[3])
         elif command == "write":
-            assert len(sys.argv) >= 5, "Usage: write <object_id> <data>"
-            response = session.write(sys.argv[3], sys.argv[4].encode("utf-8"))
+            assert len(sys.argv) >= 4, "Usage: write <object_id> [data]"
+            # Missing data (or an empty string) stores an empty object. PowerShell
+            # drops "" from argv, so `write <object_id>` with no third arg is the
+            # portable empty-write form.
+            payload = sys.argv[4].encode("utf-8") if len(sys.argv) >= 5 else b""
+            response = session.write(sys.argv[3], payload)
         elif command == "write-file":
             assert len(sys.argv) >= 5, "Usage: write-file <object_id> <path>"
             with open(sys.argv[4], "rb") as handle:
